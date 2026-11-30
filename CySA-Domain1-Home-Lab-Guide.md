@@ -1,12 +1,17 @@
-### Built from the official CS0-004 objectives (v2.0)
-Domain 1 is 34% of the exam, the biggest domain. It is also where most performance-based questions (PBQs) come from: reading logs, packets, commands, and email headers, then naming what you see. This lab is built so you produce the evidence yourself, then find it like an analyst would.
+# CySA+ Domain 1 Home Lab Guide
 
+Built from the official CS0-004 objectives (v2.0).
 
+Domain 1 (Security Operations) is 34% of the exam, the biggest domain. It is also where most performance-based questions (PBQs) come from: reading logs, packets, commands, and email headers, then naming what you see. This lab is built so you produce the evidence yourself, then find it like an analyst would.
 
-My main OS is CachyOS so i will be using the KVM/QEMU + libvirt + virt-manager to host my VM's. 
-NOTE: Run these commands in bash shell, not CachyOS default shell, which is fish. 
+## Host setup notes
 
-## 1. Checking hardware
+My main OS is CachyOS, so I use KVM/QEMU + libvirt + virt-manager to host my VMs.
+
+> [!NOTE]
+> Run these commands in a **bash** shell, not CachyOS's default shell (fish). Type `bash` first to switch. The one exception is marked as fish below.
+
+## 1. Check hardware
 
 ```bash
 lscpu | grep -E "Model name|Virtualization|^CPU\(s\)"   # want VT-x or AMD-V
@@ -16,8 +21,8 @@ lsmod | grep kvm                                         # kvm_intel or kvm_amd 
 findmnt -no FSTYPE -T /var/lib                           # CachyOS defaults to btrfs
 ```
 
-
 ## 2. Install the virtualization stack
+
 ```bash
 sudo pacman -Syu
 sudo pacman -S --needed qemu-full libvirt virt-manager virt-install virt-viewer \
@@ -26,13 +31,32 @@ sudo usermod -aG libvirt,kvm "$USER"
 sudo systemctl enable --now libvirtd.service
 ```
 
-Once completed i do a quick log out and back in for group changes to apply.
-Next we'll run this to check & confirm you can manage VMs without sudo
+Log out and back in so the group changes apply.
+
+Next, point `virsh` and `virt-install` at the system connection by default. Without this they use a per-user session (`qemu:///session`), which can't see the lab networks (see [Troubleshooting](#troubleshooting)).
+
 ```bash
-virsh -c qemu:///system list --all     # should print an empty table, no errors
+# bash
+echo 'export LIBVIRT_DEFAULT_URI=qemu:///system' >> ~/.bashrc
+source ~/.bashrc
 ```
 
-CachyOS specific command for btrfs storage format so the new rollback feature(snapper) does not cause issues and include snapshots of VM's that would fill up your drive rather quickly.
+```fish
+# fish (CachyOS default shell)
+set -Ux LIBVIRT_DEFAULT_URI qemu:///system
+```
+
+Confirm you can manage VMs without sudo:
+
+```bash
+virsh uri          # must print qemu:///system
+virsh list --all   # should print an empty table, no errors
+```
+
+### Put VM storage on its own Btrfs subvolume
+
+CachyOS uses Btrfs with Snapper snapshots for rollback. If VM disks sit inside the root subvolume, every snapshot keeps copies of them and fills the drive quickly. Giving `/var/lib/libvirt/images` its own subvolume keeps VMs out of snapshots, and turning off copy-on-write (CoW) keeps disk performance up.
+
 ```bash
 # 0. Stop libvirt and confirm the folder is empty (no output = empty)
 sudo systemctl stop libvirtd.service libvirtd.socket libvirtd-ro.socket libvirtd-admin.socket
@@ -63,24 +87,31 @@ sudo chmod 711 /var/lib/libvirt/images
 sudo systemctl start libvirtd.socket libvirtd-ro.socket libvirtd-admin.socket libvirtd.service
 ```
 
-Once completed use this command to verify
+Verify:
+
 ```bash
-findmnt /var/lib/libvirt/images          # SOURCE ends in [/@libvirt-images]
-sudo lsattr -d /var/lib/libvirt/images        # shows a 'C'
+findmnt /var/lib/libvirt/images                         # SOURCE ends in [/@libvirt-images]
+sudo lsattr -d /var/lib/libvirt/images                  # shows a 'C'
 sudo btrfs subvolume show /var/lib/libvirt/images | head -3
 ```
 
-
 ## 3. Create the lab networks
-Lab design recap: WAN = libvirt's built-in default NAT network; LAN 10.10.10.0/24, ATK 10.10.99.0/24, OT 10.10.30.0/24 are isolated, and OPNsense routes between them and does DHCP. 
 
-NOTE: Host is fully isolated so lab VM's can not reach.
+Lab design recap:
+
+| Network | Subnet | Purpose |
+| --- | --- | --- |
+| WAN (`default`) | 192.168.122.0/24 | libvirt's built-in NAT network, internet access for OPNsense |
+| `lab-lan` | 10.10.10.0/24 | Servers, endpoints, SIEM |
+| `lab-atk` | 10.10.99.0/24 | Attacker (Kali) |
+| `lab-ot` | 10.10.30.0/24 | OT segment |
+
+The three lab networks are fully isolated: the host has no address on them, so lab VMs can't reach my desktop. OPNsense routes between them and runs DHCP.
 
 ```bash
 mkdir -p ~/lab/net && cd ~/lab/net
 
-# LAN: fully isolated. The host has no address on it, so lab VMs can't reach
-# your desktop. No libvirt DHCP (OPNsense does DHCP).
+# LAN: no host address and no libvirt DHCP (OPNsense does DHCP)
 cat > lab-lan.xml <<'EOF'
 <network>
   <name>lab-lan</name>
@@ -88,7 +119,7 @@ cat > lab-lan.xml <<'EOF'
 </network>
 EOF
 
-# ATK and OT: fully isolated, host has no address on them.
+# ATK and OT: same, fully isolated
 cat > lab-atk.xml <<'EOF'
 <network>
   <name>lab-atk</name>
@@ -107,25 +138,36 @@ for n in lab-lan lab-atk lab-ot; do
   virsh net-define $n.xml && virsh net-start $n && virsh net-autostart $n
 done
 virsh net-start default 2>/dev/null; virsh net-autostart default
-virsh net-list --all
+virsh net-list --all      # default, lab-lan, lab-atk, lab-ot should all be active
 ```
-### How to reach the VM's
-MY desktop has no address on lab-lan, lab-atk or lab-ot. That keeps attacks and vulnerable VMs (Metasploitable) from ever touching your real machine. You reach the lab in three ways:
 
-### 1. VM consoles (always works, no network needed):
-open virt-manager, double-click a VM, and you get its screen, keyboard and mouse. You can also run virt-viewer FW-01 from a terminal. Use this for installs, the OPNsense console menu, and Linux servers before SSH is set up.
+### How to reach the VMs
 
-### 2. Web UIs (OPNsense, Wazuh, Fleet, MISP…) from a browser inside the lab:
-* During the build: connect Kali to lab-lan first (step 7 shows how). Kali gets a 10.10.10.x address from OPNsense, and you use Firefox in Kali to open https://10.10.10.1 (OPNsense) and https://10.10.10.10 (Wazuh).
-* After the build: move Kali to lab-atk, where it belongs as the attacker. Use Firefox/Edge on WIN11-01 (on lab-lan) as your admin browser from then on. This works like a real SOC "admin jump box".
-  
-### 3. SSH to Linux VMs:
-from Kali while it's on lab-lan, or later from WIN11-01 (ssh user@10.10.10.50 works in Windows PowerShell). After Kali moves to lab-atk, it can still SSH to LAN hosts through the firewall if you allow TCP 22 from ATK in OPNsense.
+My desktop has no address on `lab-lan`, `lab-atk` or `lab-ot`. That keeps attacks and vulnerable VMs (Metasploitable) from ever touching my real machine. I reach the lab in three ways.
 
-### Optional: copy files into or out of the lab.
-Use virt-manager's clipboard sharing (SPICE) for small text. For files, attach an ISO you build with xorriso, or temporarily add a second NIC on the default NAT network to a Linux VM and scp from your desktop to it (192.168.122.x), then remove that NIC.
+#### Option 1: VM consoles (always works, no network needed)
 
-## Set sensor to see all LAN traffic similar to Port mirroring
+Open virt-manager and double-click a VM to get its screen, keyboard and mouse. You can also run `virt-viewer FW-01` from a terminal. Use this for installs, the OPNsense console menu, and Linux servers before SSH is set up.
+
+#### Option 2: Web UIs (OPNsense, Wazuh, Fleet, MISP) from a browser inside the lab
+
+- **During the build:** connect Kali to `lab-lan` first. Kali gets a 10.10.10.x address from OPNsense, and Firefox in Kali opens https://10.10.10.1 (OPNsense) and https://10.10.10.10 (Wazuh).
+- **After the build:** move Kali to `lab-atk`, where it belongs as the attacker. Use Firefox/Edge on WIN11-01 (on `lab-lan`) as the admin browser from then on. This works like a real SOC admin jump box.
+
+#### Option 3: SSH to Linux VMs
+
+From Kali while it's on `lab-lan`, or later from WIN11-01 (`ssh user@10.10.10.50` works in Windows PowerShell). After Kali moves to `lab-atk`, it can still SSH to LAN hosts through the firewall if you allow TCP 22 from ATK in OPNsense.
+
+#### Copying files into or out of the lab
+
+Use virt-manager's clipboard sharing (SPICE) for small text. For files, attach an ISO built with `xorriso`, or temporarily add a second NIC on the `default` NAT network to a Linux VM, `scp` from the desktop to it (192.168.122.x), then remove that NIC.
+
+## 4. Mirror LAN traffic to the sensor
+
+A Linux bridge normally learns which port each MAC address is on and only sends traffic there. Setting the bridge's `ageing_time` to 0 makes it forget instantly, so it floods every frame to every port, like a hub. That lets the Suricata/Zeek sensor see all LAN traffic, similar to a SPAN/mirror port on a switch.
+
+A libvirt network hook re-applies this every time `lab-lan` starts:
+
 ```bash
 sudo mkdir -p /etc/libvirt/hooks
 sudo tee /etc/libvirt/hooks/network > /dev/null <<'EOF'
@@ -141,52 +183,29 @@ virsh net-destroy lab-lan && virsh net-start lab-lan
 ip -d link show virbr-lan | grep -o "ageing_time [0-9]*"    # expect: ageing_time 0
 ```
 
-Make directory for ISO's
+## 5. Download the ISOs
+
+Make a folder for them:
+
 ```bash
 mkdir -p ~/lab/iso && cd ~/lab/iso
 ```
 
-### 4. Download Checklist
-OPNsense:
-* https://opnsense.org/download/ > amd64,and dvd image type
-  
-Ubuntu Server 24.04
+| Image | Where | What to pick / notes |
+| --- | --- | --- |
+| OPNsense | https://opnsense.org/download/ | amd64, **dvd** image. It downloads as `.iso.bz2`: run `bunzip2 OPNsense-*.iso.bz2` before using it |
+| Ubuntu Server 24.04 | https://ubuntu.com/download/server | Standard server ISO |
+| Kali | https://www.kali.org/get-kali/#kali-platforms | Virtual Machines > **QEMU**. Comes as a `.7z`; extract with `7z x` (pacman package `7zip`) |
+| Wazuh | https://documentation.wazuh.com/current/index.html | Virtual Machine (OVA). The OVA is built for VirtualBox/VMware: `tar -xvf` it, then `qemu-img convert -O qcow2 <file>.vmdk wazuh.qcow2` |
+| Windows Server 2025 (eval) | https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025 | ISO |
+| Windows 11 Enterprise (eval) | https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise | ISO. Needs UEFI + TPM in the VM (`edk2-ovmf` and `swtpm` from step 2) |
+| VirtIO drivers for Windows | https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso | Attach as a second CD to Windows VMs so setup can see VirtIO disks and NICs |
+| Metasploitable 2 | https://www.rapid7.com/products/metasploit/metasploitable/ | Keep it on isolated lab networks only |
 
-* https://ubuntu.com/download/server
+## 6. First VM: OPNsense firewall (FW-01)
 
-Kali
-* https://www.kali.org/get-kali/#kali-platforms > Virtual Machine > QEMU
+This command creates the firewall VM in virt-manager. The four NICs map to WAN, LAN, ATK and OT in that order.
 
-Wazuh
-* https://documentation.wazuh.com/current/index.html > Virtual Machine(OVA)
-
-Windows 2025 Enterprise eval
-* https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025 > ISO
-
-Windows 11 Enterprise
-* https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise > ISO
-
-Metasploitable
-* https://www.rapid7.com/products/metasploit/metasploitable/
-
-Overlooked issues that needed addressed
-
-Resolved error around virt-install using per-user session (qemu:///session) instead of the system one
-```bash
-set -Ux LIBVIRT_DEFAULT_URI qemu:///system
-virsh uri                 # must print qemu:///system
-virsh net-list --all      # should list default, lab-lan, lab-atk, lab-ot as active
-```
-
-follow up issue also needed resolved for permissions due to my home folder where the ISO's are listed.
-```bash
-sudo setfacl -m u:libvirt-qemu:x /home/aaron
-getfacl /home/aaron | grep libvirt-qemu     # expect: user:libvirt-qemu:--x
-```
-
-### 5. First VM: OPNsense Firewall (FW-01)
-
-This command creates the firwall VM within virt manager. 
 ```bash
 virt-install --name FW-01 --memory 2048 --vcpus 1 \
   --osinfo freebsd14.0 \
@@ -198,15 +217,19 @@ virt-install --name FW-01 --memory 2048 --vcpus 1 \
   --network network=lab-ot,model=virtio \
   --graphics spice
 ```
-   
-Once it starts I went through the installer option. From here we perform the **Install (UFS)** option
-<img width="1424" height="291" alt="image" src="https://github.com/user-attachments/assets/c6084a92-037d-46ab-902a-57cea94c91d2" />
-* Disk Selection will be vbd0 (20GB) confirm setting and erase disk. It's the empty virtual disk for the VM.
-* Set root password and install
 
-Once install completes and it's rebooting, run this command to remove the ISO so it boots from the disk.
+When it boots, log in as `installer` (password `opnsense`) to start the installer, then choose **Install (UFS)**.
+
+<img width="1424" height="291" alt="OPNsense installer menu with Install (UFS) selected" src="https://github.com/user-attachments/assets/c6084a92-037d-46ab-902a-57cea94c91d2" />
+
+- **Disk selection:** `vtbd0` (20 GB). This is the VM's empty virtual disk; confirm and let it erase the disk.
+- Set the root password and install.
+
+When the install finishes and the VM reboots, eject the ISO so it boots from the disk:
+
 ```bash
-virsh change-media FW-01 hda --eject --config
+virsh domblklist FW-01                          # find the CD-ROM's target (hda or sda)
+virsh change-media FW-01 hda --eject --config   # use the target from the line above
 ```
 
 Once rebooted and logged in, configure the interfaces with option 1:
@@ -218,3 +241,25 @@ Once rebooted and logged in, configure the interfaces with option 1:
 - Optional interface 1 → **vtnet2**
 - Optional interface 2 → **vtnet3**
 - Optional interface 3 → just press Enter (done)
+
+## Troubleshooting
+
+Issues I hit along the way and how I fixed them.
+
+### `virt-install` used the per-user session instead of the system one
+
+Symptom: `virt-install` couldn't find the lab networks. It was connecting to `qemu:///session`, not `qemu:///system`. Fix: set `LIBVIRT_DEFAULT_URI` (now part of [step 2](#2-install-the-virtualization-stack)), then check:
+
+```bash
+virsh uri                 # must print qemu:///system
+virsh net-list --all      # should list default, lab-lan, lab-atk, lab-ot as active
+```
+
+### Permission denied on ISOs in my home folder
+
+The QEMU process runs as the `libvirt-qemu` user, which couldn't get into my home folder to read the ISOs. Fix: give it execute (traverse-only) permission on the home folder:
+
+```bash
+sudo setfacl -m u:libvirt-qemu:x "$HOME"
+getfacl "$HOME" | grep libvirt-qemu     # expect: user:libvirt-qemu:--x
+```

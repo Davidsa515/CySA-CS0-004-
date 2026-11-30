@@ -12,9 +12,13 @@ I'm building a home SOC lab and working through labs mapped to each exam objecti
   then hunt for it in logs, packets, and alerts.
 - **Write-ups:** Each lab has goals, steps, findings, screenshots, and lessons learned.
 
+## Lab guides
+- [Domain 1: Security Operations home lab](CySA-Domain1-Home-Lab-Guide.md): host setup, lab networks, OPNsense firewall (in progress)
+
 ## Progress
 - [x] Host setup (KVM, Btrfs storage tuning)
-- [ ] Lab networks and firewall
+- [x] Lab networks
+- [ ] OPNsense firewall (in progress)
 - [ ] SIEM and sensor deployment
 - [ ] Domain 1 labs
 - [ ] Domains 2–4 labs
