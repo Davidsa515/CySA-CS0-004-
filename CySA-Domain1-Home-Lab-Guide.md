@@ -1,4 +1,10 @@
+### Built from the official CS0-004 objectives (v2.0)
+Domain 1 is 34% of the exam, the biggest domain. It is also where most performance-based questions (PBQs) come from: reading logs, packets, commands, and email headers, then naming what you see. This lab is built so you produce the evidence yourself, then find it like an analyst would.
+
+
+
 My main OS is CachyOS so i will be using the KVM/QEMU + libvirt + virt-manager to host my VM's. 
+NOTE: Run these commands in bash shell, not CachyOS default shell, which is fish. 
 
 ## 1. Checking hardware
 
@@ -135,13 +141,12 @@ virsh net-destroy lab-lan && virsh net-start lab-lan
 ip -d link show virbr-lan | grep -o "ageing_time [0-9]*"    # expect: ageing_time 0
 ```
 
-## 4. Download Images
 Make directory for ISO's
 ```bash
 mkdir -p ~/lab/iso && cd ~/lab/iso
 ```
-Images to download
 
+### 4. Download Checklist
 OPNsense:
 * https://opnsense.org/download/ > amd64,and dvd image type
   
@@ -151,3 +156,15 @@ Ubuntu Server 24.04
 
 Kali
 * https://www.kali.org/get-kali/#kali-platforms > Virtual Machine > QEMU
+
+Wazuh
+* https://documentation.wazuh.com/current/index.html > Virtual Machine(OVA)
+
+Windows 2025 Enterprise eval
+* https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025 > ISO
+
+Windows 11 Enterprise
+* https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise > ISO
+
+Metasploitable
+* https://www.rapid7.com/products/metasploit/metasploitable/
