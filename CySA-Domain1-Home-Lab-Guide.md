@@ -103,3 +103,51 @@ done
 virsh net-start default 2>/dev/null; virsh net-autostart default
 virsh net-list --all
 ```
+### How to reach the VM's
+MY desktop has no address on lab-lan, lab-atk or lab-ot. That keeps attacks and vulnerable VMs (Metasploitable) from ever touching your real machine. You reach the lab in three ways:
+
+### 1. VM consoles (always works, no network needed):
+open virt-manager, double-click a VM, and you get its screen, keyboard and mouse. You can also run virt-viewer FW-01 from a terminal. Use this for installs, the OPNsense console menu, and Linux servers before SSH is set up.
+
+### 2. Web UIs (OPNsense, Wazuh, Fleet, MISP…) from a browser inside the lab:
+* During the build: connect Kali to lab-lan first (step 7 shows how). Kali gets a 10.10.10.x address from OPNsense, and you use Firefox in Kali to open https://10.10.10.1 (OPNsense) and https://10.10.10.10 (Wazuh).
+* After the build: move Kali to lab-atk, where it belongs as the attacker. Use Firefox/Edge on WIN11-01 (on lab-lan) as your admin browser from then on. This works like a real SOC "admin jump box".
+  
+### 3. SSH to Linux VMs:
+from Kali while it's on lab-lan, or later from WIN11-01 (ssh user@10.10.10.50 works in Windows PowerShell). After Kali moves to lab-atk, it can still SSH to LAN hosts through the firewall if you allow TCP 22 from ATK in OPNsense.
+
+### Optional: copy files into or out of the lab.
+Use virt-manager's clipboard sharing (SPICE) for small text. For files, attach an ISO you build with xorriso, or temporarily add a second NIC on the default NAT network to a Linux VM and scp from your desktop to it (192.168.122.x), then remove that NIC.
+
+## Set sensor to see all LAN traffic similar to Port mirroring
+```bash
+sudo mkdir -p /etc/libvirt/hooks
+sudo tee /etc/libvirt/hooks/network > /dev/null <<'EOF'
+#!/bin/bash
+# $1 = network name, $2 = operation
+if [ "$1" = "lab-lan" ] && [ "$2" = "started" ]; then
+  ip link set dev virbr-lan type bridge ageing_time 0
+fi
+EOF
+sudo chmod +x /etc/libvirt/hooks/network
+sudo systemctl restart libvirtd
+virsh net-destroy lab-lan && virsh net-start lab-lan
+ip -d link show virbr-lan | grep -o "ageing_time [0-9]*"    # expect: ageing_time 0
+```
+
+## 4. Download Images
+Make directory for ISO's
+```bash
+mkdir -p ~/lab/iso && cd ~/lab/iso
+```
+Images to download
+
+OPNsense:
+* https://opnsense.org/download/ > amd64,and dvd image type
+  
+Ubuntu Server 24.04
+
+* https://ubuntu.com/download/server
+
+Kali
+* https://www.kali.org/get-kali/#kali-platforms > Virtual Machine > QEMU
