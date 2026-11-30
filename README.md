@@ -11,7 +11,6 @@ I'm building a home SOC lab and working through labs mapped to each exam objecti
 - **Attack and detect:** I plan to generate activity with tools like Atomic Red Team and Nmap,
   then hunt for it in logs, packets, and alerts.
 - **Write-ups:** Each lab has goals, steps, findings, screenshots, and lessons learned.
-- **Honest notes:** Mistakes, troubleshooting, and fixes are included, not just the wins.
 
 ## Progress
 - [x] Host setup (KVM, Btrfs storage tuning)
