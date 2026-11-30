@@ -168,3 +168,53 @@ Windows 11 Enterprise
 
 Metasploitable
 * https://www.rapid7.com/products/metasploit/metasploitable/
+
+Overlooked issues that needed addressed
+
+Resolved error around virt-install using per-user session (qemu:///session) instead of the system one
+```bash
+set -Ux LIBVIRT_DEFAULT_URI qemu:///system
+virsh uri                 # must print qemu:///system
+virsh net-list --all      # should list default, lab-lan, lab-atk, lab-ot as active
+```
+
+follow up issue also needed resolved for permissions due to my home folder where the ISO's are listed.
+```bash
+sudo setfacl -m u:libvirt-qemu:x /home/aaron
+getfacl /home/aaron | grep libvirt-qemu     # expect: user:libvirt-qemu:--x
+```
+
+### 5. First VM: OPNsense Firewall (FW-01)
+
+This command creates the firwall VM within virt manager. 
+```bash
+virt-install --name FW-01 --memory 2048 --vcpus 1 \
+  --osinfo freebsd14.0 \
+  --cdrom ~/lab/iso/OPNsense-*-dvd-amd64.iso \
+  --disk size=20,format=qcow2 \
+  --network network=default,model=virtio \
+  --network network=lab-lan,model=virtio \
+  --network network=lab-atk,model=virtio \
+  --network network=lab-ot,model=virtio \
+  --graphics spice
+```
+   
+Once it starts I went through the installer option. From here we perform the **Install (UFS)** option
+<img width="1424" height="291" alt="image" src="https://github.com/user-attachments/assets/c6084a92-037d-46ab-902a-57cea94c91d2" />
+* Disk Selection will be vbd0 (20GB) confirm setting and erase disk. It's the empty virtual disk for the VM.
+* Set root password and install
+
+Once install completes and it's rebooting, run this command to remove the ISO so it boots from the disk.
+```bash
+virsh change-media FW-01 hda --eject --config
+```
+
+Once rebooted and logged in, configure the interfaces with option 1:
+
+- Configure LAGGs now? → `n`
+- Configure VLANs now? → `n`
+- WAN interface name → **vtnet0**
+- LAN interface name → **vtnet1**
+- Optional interface 1 → **vtnet2**
+- Optional interface 2 → **vtnet3**
+- Optional interface 3 → just press Enter (done)
