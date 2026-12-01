@@ -4,6 +4,10 @@ Built from the official CS0-004 objectives (v2.0).
 
 Domain 1 (Security Operations) is 34% of the exam, the biggest domain. It is also where most performance-based questions (PBQs) come from: reading logs, packets, commands, and email headers, then naming what you see. This lab is built so you produce the evidence yourself, then find it like an analyst would.
 
+Planned network Diagram layout
+<img width="1912" height="1514" alt="image" src="https://github.com/user-attachments/assets/3ad40df5-cb5b-4499-8115-2aef0571c858" />
+
+
 ## Host setup notes
 
 My main OS is CachyOS, so I use KVM/QEMU + libvirt + virt-manager to host my VMs.
@@ -202,6 +206,30 @@ mkdir -p ~/lab/iso && cd ~/lab/iso
 | VirtIO drivers for Windows | https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso | Attach as a second CD to Windows VMs so setup can see VirtIO disks and NICs |
 | Metasploitable 2 | https://www.rapid7.com/products/metasploit/metasploitable/ | Keep it on isolated lab networks only |
 
+
+## Troubleshooting
+
+Issues I hit along the way and how I fixed them.
+
+### `virt-install` used the per-user session instead of the system one
+
+Symptom: `virt-install` couldn't find the lab networks. It was connecting to `qemu:///session`, not `qemu:///system`. Fix: set `LIBVIRT_DEFAULT_URI` (now part of [step 2](#2-install-the-virtualization-stack)), then check:
+
+```bash
+virsh uri                 # must print qemu:///system
+virsh net-list --all      # should list default, lab-lan, lab-atk, lab-ot as active
+```
+
+### Permission denied on ISOs in my home folder
+
+The QEMU process runs as the `libvirt-qemu` user, which couldn't get into my home folder to read the ISOs. Fix: give it execute (traverse-only) permission on the home folder:
+
+```bash
+sudo setfacl -m u:libvirt-qemu:x "$HOME"
+getfacl "$HOME" | grep libvirt-qemu     # expect: user:libvirt-qemu:--x
+```
+
+
 ## 6. First VM: OPNsense firewall (FW-01)
 
 This command creates the firewall VM in virt-manager. The four NICs map to WAN, LAN, ATK and OT in that order.
@@ -242,24 +270,72 @@ Once rebooted and logged in, configure the interfaces with option 1:
 - Optional interface 2 → **vtnet3**
 - Optional interface 3 → just press Enter (done)
 
-## Troubleshooting
+Next step: Configuring interface IPs with option `2`
+- configure with DHCP? -> `n`
+- new LAN IPv4 address -> `10.10.10.1`
+- subnet -> 24
+- Upstream gateway -> press enter to continue
+- IPv6 via WAN tracking -> `n` & `n` and enter for no IPv6 address
+- Enabled DHCP server on LAN -> `y` and set range to `10.10.10.100 - 10.10.10.200`
+- Change web GUI to HTTP? -> `n`
+- Generate new self-signed web GUI certificate? -> `y`
+- Restore web GUI access defaults? -> `n`
 
-Issues I hit along the way and how I fixed them.
+Now running Option 2 again for **OPT1** & **OPT2**
+- **OPT1** is **10.10.99.1/24** with no Gateway, IPv6. DHCP is **yes** and range set to **10.10.99.100 - 10.10.99.200**
+- **OPT2** is **10.10.30.1/24** with no gateway, IPV6, DHCP is **no** 
 
-### `virt-install` used the per-user session instead of the system one
+Last up was WAN which showed no IP
+- configured for DHCP -> **yes**
+- No for the rest of the options
 
-Symptom: `virt-install` couldn't find the lab networks. It was connecting to `qemu:///session`, not `qemu:///system`. Fix: set `LIBVIRT_DEFAULT_URI` (now part of [step 2](#2-install-the-virtualization-stack)), then check:
+At this point i still had no DHCP IP configured. Turns out the firewall was blocking the DHCP request. This command lets NAT bridge through firewall
+```bash
+sudo ufw status verbose                # confirm ufw is active
+sudo ufw allow in on virbr0            # lets VMs reach the host's DHCP/DNS (dnsmasq)
+sudo ufw route allow in on virbr0      # lets VM traffic be forwarded out to the internet
+sudo ufw route allow out on virbr0
+sudo ufw reload
+```
+After that it displays a IP on each device and a quick ping to 1.1.1.1 confirms everything is working.
+<img width="1215" height="818" alt="image" src="https://github.com/user-attachments/assets/a046d449-1deb-450a-b207-4123fd9a3df6" />
+
+
+## 7. Wazuh SIEM (SIEM-01) from the OVA
 
 ```bash
-virsh uri                 # must print qemu:///system
-virsh net-list --all      # should list default, lab-lan, lab-atk, lab-ot as active
+mkdir -p ~/lab/wazuh && cd ~/lab/wazuh
+tar -xvf ~/lab/iso/wazuh-*.ova                      # produces .ovf and .vmdk
+sudo qemu-img convert -p -f vmdk -O qcow2 wazuh-*-disk*.vmdk /var/lib/libvirt/images/SIEM-01.qcow2
+
+virt-install --name SIEM-01 --memory 8192 --vcpus 4 --import \
+  --disk /var/lib/libvirt/images/SIEM-01.qcow2,bus=sata \
+  --network network=lab-lan,model=e1000e \
+  --osinfo detect=on,require=off --graphics spice --noautoconsole
 ```
 
-### Permission denied on ISOs in my home folder
-
-The QEMU process runs as the `libvirt-qemu` user, which couldn't get into my home folder to read the ISOs. Fix: give it execute (traverse-only) permission on the home folder:
-
+Once it's completed, started it up and first thing to do is change your password using **sudo passwd wazuh-user** 
+Run **ip a** which should disaply a DHCP address 10.10.10.1xx and the interface name. Run the below command to set a static IP
 ```bash
-sudo setfacl -m u:libvirt-qemu:x "$HOME"
-getfacl "$HOME" | grep libvirt-qemu     # expect: user:libvirt-qemu:--x
+sudo tee /etc/systemd/network/10-lab.network > /dev/null <<'EON'
+[Match]
+Name=eth0
+
+[Network]
+Address=10.10.10.10/24
+Gateway=10.10.10.1
+DNS=10.10.10.1
+EON
+sudo systemctl restart systemd-network && ip a && ping -c 3 10.10.10.1
 ```
+
+## 7. Kali setup
+```bash
+virt-install --name KALI-01 --memory 4096 --vcpus 2 --import --disk /var/lib/libvirt/images/KALI-01.qcow2 --network network=lab-lan,model=virtio --osinfo detect=on,require=off --graphics spice
+```
+Update the default login password from kali/kali with *passwd* 
+Next: Do a full system update in kali
+```bash
+sudo apt update && sudo apt full-upgrade -y
+```
+
