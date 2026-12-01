@@ -13,13 +13,14 @@ I'm building a home SOC lab and working through labs mapped to each exam objecti
 - **Write-ups:** Each lab has goals, steps, findings, screenshots, and lessons learned.
 
 ## Lab guides
-- [Domain 1: Security Operations home lab](CySA-Domain1-Home-Lab-Guide.md): host setup, lab networks, OPNsense firewall (in progress)
+- [Domain 1: Security Operations home lab](CySA-Domain1-Home-Lab-Guide.md): host setup, lab networks, OPNsense firewall, Wazuh SIEM, Kali (in progress)
 
 ## Progress
 - [x] Host setup (KVM, Btrfs storage tuning)
 - [x] Lab networks
-- [ ] OPNsense firewall (in progress)
-- [ ] SIEM and sensor deployment
+- [x] OPNsense install and interfaces (WAN, LAN, ATK, OT)
+- [ ] OPNsense web GUI setup and firewall rules
+- [ ] SIEM and sensor deployment (in progress: Wazuh and Kali VMs built)
 - [ ] Domain 1 labs
 - [ ] Domains 2–4 labs
 - [ ] Exam passed
