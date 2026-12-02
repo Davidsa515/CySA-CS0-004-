@@ -1,8 +1,8 @@
-# CySA+ Domain 1 Home Lab Guide
+# CySA+ Domain 1 Home Lab: Build Log
 
-Built from the official CS0-004 objectives (v2.0).
+This is my step-by-step build of the lab, based on the official CS0-004 objectives (v2.0). Each step has the commands I ran, and each problem I hit is written up under [Troubleshooting](#troubleshooting).
 
-Domain 1 (Security Operations) is 34% of the exam, the biggest domain. It is also where most performance-based questions (PBQs) come from: reading logs, packets, commands, and email headers, then naming what you see. This lab is built so you produce the evidence yourself, then find it like an analyst would.
+I started with Domain 1 (Security Operations) because it's 34% of the exam and the source of most performance-based questions (PBQs): reading logs, packets, commands and email headers, then naming what you see. The plan is to create that evidence myself in the lab, then find it the way an analyst would.
 
 Planned network diagram layout
 <img width="1912" height="1514" alt="Planned lab network diagram: OPNsense routing lab-lan, lab-atk and lab-ot" src="https://github.com/user-attachments/assets/3ad40df5-cb5b-4499-8115-2aef0571c858" />
@@ -198,36 +198,13 @@ mkdir -p ~/lab/iso && cd ~/lab/iso
 | Image | Where | What to pick / notes |
 | --- | --- | --- |
 | OPNsense | https://opnsense.org/download/ | amd64, **dvd** image. It downloads as `.iso.bz2`: run `bunzip2 OPNsense-*.iso.bz2` before using it |
-| Ubuntu Server 24.04 | https://ubuntu.com/download/server | Standard server ISO |
+| Ubuntu Server 26.04 | https://ubuntu.com/download/server | Standard server ISO |
 | Kali | https://www.kali.org/get-kali/#kali-platforms | Virtual Machines > **QEMU**. Comes as a `.7z`; extract with `7z x` (pacman package `7zip`) |
 | Wazuh | https://documentation.wazuh.com/current/index.html | Virtual Machine (OVA). The OVA is built for VirtualBox/VMware: `tar -xvf` it, then `qemu-img convert -O qcow2 <file>.vmdk wazuh.qcow2` |
 | Windows Server 2025 (eval) | https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025 | ISO |
 | Windows 11 Enterprise (eval) | https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise | ISO. Needs UEFI + TPM in the VM (`edk2-ovmf` and `swtpm` from step 2) |
 | VirtIO drivers for Windows | https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso | Attach as a second CD to Windows VMs so setup can see VirtIO disks and NICs |
 | Metasploitable 2 | https://www.rapid7.com/products/metasploit/metasploitable/ | Keep it on isolated lab networks only |
-
-## Troubleshooting
-
-Issues I stumbled across at this point.
-
-### `virt-install` used the per-user session instead of the system one
-
-Symptom: `virt-install` couldn't find the lab networks. It was connecting to `qemu:///session`, not `qemu:///system`. Fix: set `LIBVIRT_DEFAULT_URI` (now part of [step 2](#2-install-the-virtualization-stack)), then check:
-
-```bash
-virsh uri                 # must print qemu:///system
-virsh net-list --all      # should list default, lab-lan, lab-atk, lab-ot as active
-```
-
-### Permission denied on ISOs in my home folder
-
-The QEMU process runs as the `libvirt-qemu` user, which couldn't get into my home folder to read the ISOs. Fix: give it execute (traverse-only) permission on the home folder:
-
-```bash
-
-sudo setfacl -m u:libvirt-qemu:x "$HOME"
-getfacl "$HOME" | grep libvirt-qemu     # expect: user:libvirt-qemu:--x
-```
 
 ## 6. First VM: OPNsense firewall (FW-01)
 
@@ -341,10 +318,7 @@ Still to do once Kali is up (next step):
 sudo systemctl status wazuh-manager wazuh-indexer wazuh-dashboard --no-pager | grep -E "●|Active"
 ```
 
-- From Firefox in Kali, open https://10.10.10.10 and log in as `admin` / `admin`. 0 agents is expected for now.
-- Change the dashboard admin password:
-  `sudo /usr/share/wazuh-indexer/plugins/opensearch-security/tools/wazuh-passwords-tool.sh -u admin -p '<StrongPass1!>'`
-- Snapshot it from the host: `virsh snapshot-create-as SIEM-01 clean-install "Wazuh static IP, passwords changed"`
+- From Firefox in Kali, open https://10.10.10.10 and log in as `admin` / `admin`. 0 agents is expected for now. I change this password in [step 10](#10-wazuh-accept-syslog-from-the-firewall).
 
 ## 8. Kali setup (KALI-01)
 
@@ -369,7 +343,9 @@ sudo apt update && sudo apt full-upgrade -y
 sudo apt install -y dnstwist yara jq python3-pip arp-scan   # extras used in the Domain 1 labs
 ```
 
-With Kali setup, now i can access OPNsense and login with out credentials and perform the setup wizard.
+## 9. OPNsense web GUI and firewall rules
+
+With Kali set up, I can open https://10.10.10.1 in Firefox, log in with my root credentials and run the setup wizard.
 Set hostname `fw-01`, domain `lab.local` and DNS server to `1.1.1.1` and leave DNS override unchecked. Left everything else the same and finished.
 
 Now onto Interfaces and firewall rules
@@ -377,13 +353,14 @@ Now onto Interfaces and firewall rules
 - Set interface OPT2 -> `OT`
 
 Under firewall rules I setup these changes and description. These may need to be revisited and reworked if they're not performing as expected. 
-<img width="2290" height="715" alt="image" src="https://github.com/user-attachments/assets/982ca64d-fef9-4c68-84ba-c24840d26b59" />
+<img width="2290" height="715" alt="OPNsense firewall rules for LAN and ATK" src="https://github.com/user-attachments/assets/982ca64d-fef9-4c68-84ba-c24840d26b59" />
 
 
-Next are some changes to Wazuh
-- SSH in from the kali terminal 
+## 10. Wazuh: accept syslog from the firewall
+
+- SSH in from the Kali terminal
 ```bash
-ssh wazuh-user@10.10.10.10```
+ssh wazuh-user@10.10.10.10
 ```
 
 First we'll update the admin dashboard password
@@ -396,8 +373,8 @@ Next step is to make sure Wazuh accepts syslog from the firewall
 sudo dnf install -y nano
 sudo nano /var/ossec/etc/ossec.conf
 ```
-When the config opens we'll add this line near the top
-```bash
+When the config opens, I add this block inside `<ossec_config>`, next to the existing `<remote>` section:
+```xml
 <remote>
   <connection>syslog</connection>
   <port>514</port>
@@ -412,10 +389,10 @@ sudo systemctl restart wazuh-manager && sudo systemctl is-active wazuh-manager
 ```
 
 Now back into OPNsense to point it to Wazuh. 
-system -> settings -> logging -> remote: Set transport on UDP(4), all applications, all levels. Hostname `10.10.10.10` and port `514`
+**System > Settings > Logging > Remote**: Set transport on UDP(4), all applications, all levels. Hostname `10.10.10.10` and port `514`
 
-Staring a TCP dump in the logs to confirm logs are showing by navigating to any site in firefox. 
-<img width="1313" height="393" alt="image" src="https://github.com/user-attachments/assets/735dd43a-1393-4de6-88e3-c2def4b1ed6a" />
+To confirm logs arrive, I ran a tcpdump on SIEM-01 and browsed to a site in Firefox on Kali:
+<img width="1313" height="393" alt="tcpdump on SIEM-01 showing syslog packets from 10.10.10.1" src="https://github.com/user-attachments/assets/735dd43a-1393-4de6-88e3-c2def4b1ed6a" />
 
 Finally a snapshot on the host desktop
 ```bash
@@ -423,15 +400,65 @@ virsh snapshot-create-as FW-01 configured "Wizard, rules, remote syslog"
 virsh snapshot-create-as SIEM-01 configured "Admin pw changed, syslog intake"
 ```
 
-### 8. Sensor-01 network sensor (Ubuntu)
+## 11. SENSOR-01 network sensor (Ubuntu)
 
-already downloaded the ISO earlier, so jumping straight into creating the VM through the terminal
+I already downloaded the ISO earlier, so I jumped straight into creating the VM from the terminal. It gets two network cards on `lab-lan`: one for management and one that only listens.
 ```bash
-virt-install --name SENSOR-01 --memory 4096 --vcpus 2 --osinfo detect=on,require=off --cdrom ~/lab/iso/ubuntu-26.04*-live-server-amd64.iso --disk size=40 --network network=lab-lan,model=virtio --network network=lab-lan,model=virtio --graphics spice
+virt-install --name SENSOR-01 --memory 4096 --vcpus 2 --osinfo ubuntu24.04 --cdrom ~/lab/iso/ubuntu-26.04.1-live-server-amd64.iso --disk size=40 --network network=lab-lan,model=virtio --network network=lab-lan,model=virtio --graphics spice
 ```
 
-Went through the inital install process
-Two NIC's listed
-* `enp1s0` set subnet to `10.10.10.0/24` & IP to `10.10.10.20` with gateway & name server to `10.10.10.1`
-* `enp1s0` disabled IPv6 & IPv6 as this is our sniffing NIC. 
+I used the `ubuntu24.04` profile because virt-install didn't recognize 26.04 yet. (See [Troubleshooting](#troubleshooting) for the two attempts that didn't work.)
 
+I went through the initial install. Two NICs are listed:
+* `enp1s0`: subnet `10.10.10.0/24`, IP `10.10.10.20`, gateway and name server `10.10.10.1`
+* `enp2s0`: IPv4 and IPv6 disabled, because this is the sniffing NIC
+* Storage: the whole disk with LVM. I raised `ubuntu-lv` from the default ~19 GB to the full ~38 GB, because Zeek and Suricata logs grow quickly.
+
+## Troubleshooting
+
+Issues I ran into during the build, and how I fixed them.
+
+### `virt-install` used the per-user session instead of the system one
+
+Symptom: `virt-install` couldn't find the lab networks. It was connecting to `qemu:///session`, not `qemu:///system`. Fix: set `LIBVIRT_DEFAULT_URI` (now part of [step 2](#2-install-the-virtualization-stack)), then check:
+
+```bash
+virsh uri                 # must print qemu:///system
+virsh net-list --all      # should list default, lab-lan, lab-atk, lab-ot as active
+```
+
+### Permission denied on ISOs in my home folder
+
+The QEMU process runs as the `libvirt-qemu` user, which couldn't get into my home folder to read the ISOs. Fix: give it execute (traverse-only) permission on the home folder:
+
+```bash
+sudo setfacl -m u:libvirt-qemu:x "$HOME"
+getfacl "$HOME" | grep libvirt-qemu     # expect: user:libvirt-qemu:--x
+```
+
+### OPNsense WAN got no DHCP address
+
+The host's `ufw` firewall was blocking DHCP on libvirt's NAT bridge (`virbr0`). I confirmed it with `sudo tcpdump -ni virbr0 port 67 or port 68`, which showed requests going out with no replies. The fix is in [step 6](#6-first-vm-opnsense-firewall-fw-01).
+
+### Wazuh static IP didn't apply
+
+The OVA ships its own DHCP config (`20-eth0.network`). My static file has to sort before it, so it's named `10-lab.network`. My first try didn't work because I saved the file as `10-lab.networkd`, and systemd-networkd only reads files ending in `.network`. `ls /etc/systemd/network/` showed the mistake.
+
+### Firewall rule that never matched
+
+OPNsense checks rules from the top down, and the first match wins. My LAN rule blocking Metasploitable (10.10.10.66) sat below the default "allow LAN to any" rule, so it never fired. Moving it above the allow rule fixed it. I also changed the ATK pass rule's source from `*` to `ATK net`.
+
+### SENSOR-01: garbled ISO path from virt-install
+
+My first attempt used `--cdrom (ls ~/lab/iso/ubuntu-*.iso)`. On CachyOS, fish's `ls` is an alias that prints a colored long listing, so virt-install got permissions, size and color codes instead of a file name. Fix: use a plain wildcard or the full file name, as in [step 11](#11-sensor-01-network-sensor-ubuntu).
+
+### SENSOR-01: "No bootable device" on first boot
+
+The VM tried network boot (iPXE) and the empty disk, but never the CD. `--osinfo detect` didn't recognize Ubuntu 26.04, so it fell back to generic hardware with an IDE disk, and the CD drive (`hdb`) was empty. Since nothing was installed yet, I deleted the VM and its empty disk, then recreated it with `--osinfo ubuntu24.04`:
+
+```bash
+virsh destroy SENSOR-01                 # "pull the power cord", doesn't delete anything
+virsh undefine SENSOR-01 --storage hda  # removes the VM and only its empty disk
+```
+
+`--remove-all-storage` would also be an option, but it can delete an attached ISO too.
