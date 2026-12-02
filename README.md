@@ -27,3 +27,5 @@ I'm building a home SOC lab and working through labs mapped to each exam objecti
 
 ## Disclaimer
 All testing happens in an isolated lab I own. Nothing here targets real systems.
+
+Built and run by me on my own hardware. I used Claude for planning the lab layout, troubleshooting, and drafting documentation. All configurations were deployed and tested by me.
