@@ -1,26 +1,49 @@
-# CySA+ (CS0-004) Home Lab Journey
+# Home SOC Lab: CompTIA CySA+ (CS0-004)
 
-This repo documents my hands-on preparation for the CompTIA CySA+ CS0-004 exam.
-I'm building a home SOC lab and working through labs mapped to each exam objective.
+I'm building a segmented security operations (SOC) lab on my own hardware. It's how I'm preparing for the CompTIA CySA+ CS0-004 exam, and how I practice an analyst's day-to-day work: collecting logs, watching network traffic, creating attack activity and then investigating it.
 
-## What to expect
-- **Lab build:** KVM/QEMU on a CachyOS host, with an OPNsense firewall, segmented networks,
-  Wazuh (SIEM/EDR), a Suricata/Zeek sensor, Windows and Linux endpoints, and Kali.
-- **Domain-by-domain labs:** Starting with Domain 1 (Security Operations), then
-  Vulnerability Management, Incident Response, and Reporting & Communication.
-- **Attack and detect:** I plan to generate activity with tools like Atomic Red Team and Nmap,
-  then hunt for it in logs, packets, and alerts.
-- **Write-ups:** Each lab has goals, steps, findings, screenshots, and lessons learned.
+**Status:** The firewall, SIEM and attacker VMs are built. The network sensor is in progress, and the Domain 1 labs come next.
 
-## Lab guides
-- [Domain 1: Security Operations home lab](CySA-Domain1-Home-Lab-Guide.md): host setup, lab networks, OPNsense firewall, Wazuh SIEM, Kali (in progress)
+## Highlights
+- Built four virtual networks (WAN, LAN, attacker and OT) and an OPNsense firewall that controls what can cross between them.
+- Deployed Wazuh as my SIEM and sent the firewall's logs to it over syslog. I confirmed with a packet capture that the logs were arriving.
+- Set up the LAN bridge to work like a switch's SPAN (mirror) port, so a Suricata/Zeek sensor can see all LAN traffic.
+- Fixed real problems along the way and wrote them up: the host firewall blocking DHCP, firewall rule order, static IPs on systemd-networkd, and VM boot order. See [Troubleshooting](CySA-Domain1-Home-Lab-Guide.md#troubleshooting).
+
+## Architecture
+<img width="1912" height="1514" alt="Lab network diagram: OPNsense routing lab-lan, lab-atk and lab-ot" src="https://github.com/user-attachments/assets/3ad40df5-cb5b-4499-8115-2aef0571c858" />
+
+| Host | Role | Network | IP address |
+| --- | --- | --- | --- |
+| FW-01 | OPNsense 26.7 firewall, router and DHCP | WAN / LAN / ATK / OT | 192.168.122.x (DHCP) / 10.10.10.1 / 10.10.99.1 / 10.10.30.1 |
+| SIEM-01 | Wazuh SIEM (Amazon Linux 2023) | LAN | 10.10.10.10 |
+| SENSOR-01 | Ubuntu Server with Suricata and Zeek | LAN | 10.10.10.20 for management, plus a second card that only listens |
+| KALI-01 | Kali Linux, used as the attacker (and as my admin browser during the build) | LAN for now, ATK later | DHCP, 10.10.10.100–200 (10.10.99.100–200 once on ATK) |
+| *Planned* | WIN11-01 (Sysmon and Wazuh agent), UBU-SRV-01 (10.10.10.50), DC-01 on Windows Server 2025 (10.10.10.5), Metasploitable (10.10.10.66), OT simulator (10.10.30.20) | | |
+
+The host desktop has no IP address on the lab networks, so nothing in the lab can reach my real machine.
+
+## Tools and skills
+
+| Area | Tools | CySA+ objective |
+| --- | --- | --- |
+| Network architecture and segmentation | OPNsense, firewall rules, isolated libvirt networks | 1.1 |
+| Logging and SIEM | Wazuh, syslog | 1.1, 1.3 |
+| Network traffic analysis | tcpdump, Suricata, Zeek | 1.2, 1.3 |
+| Linux and virtualization | KVM/QEMU, libvirt, Btrfs, systemd-networkd, netplan | 1.1 |
+| Attack simulation (planned) | Kali, Nmap, Atomic Red Team | 1.2, 1.3 |
+
+## Write-ups
+- [Domain 1 build log](CySA-Domain1-Home-Lab-Guide.md): host setup, lab networks, the OPNsense firewall, Wazuh, Kali and the network sensor, each step with the commands I ran and the problems I hit.
 
 ## Progress
 - [x] Host setup (KVM, Btrfs storage tuning)
-- [x] Lab networks
-- [x] OPNsense install and interfaces (WAN, LAN, ATK, OT)
-- [ ] OPNsense web GUI setup and firewall rules
-- [ ] SIEM and sensor deployment (in progress: Wazuh and Kali VMs built)
+- [x] Lab networks and the SPAN-port bridge
+- [x] OPNsense install, interfaces, web GUI and firewall rules
+- [x] Wazuh SIEM with firewall syslog
+- [x] Kali
+- [ ] Network sensor, Suricata and Zeek (in progress)
+- [ ] Windows and Linux endpoints with Wazuh agents
 - [ ] Domain 1 labs
 - [ ] Domains 2–4 labs
 - [ ] Exam passed
