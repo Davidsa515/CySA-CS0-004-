@@ -206,6 +206,28 @@ mkdir -p ~/lab/iso && cd ~/lab/iso
 | VirtIO drivers for Windows | https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso | Attach as a second CD to Windows VMs so setup can see VirtIO disks and NICs |
 | Metasploitable 2 | https://www.rapid7.com/products/metasploit/metasploitable/ | Keep it on isolated lab networks only |
 
+## Troubleshooting
+
+Issues I stumbled across at this point.
+
+### `virt-install` used the per-user session instead of the system one
+
+Symptom: `virt-install` couldn't find the lab networks. It was connecting to `qemu:///session`, not `qemu:///system`. Fix: set `LIBVIRT_DEFAULT_URI` (now part of [step 2](#2-install-the-virtualization-stack)), then check:
+
+```bash
+virsh uri                 # must print qemu:///system
+virsh net-list --all      # should list default, lab-lan, lab-atk, lab-ot as active
+```
+
+### Permission denied on ISOs in my home folder
+
+The QEMU process runs as the `libvirt-qemu` user, which couldn't get into my home folder to read the ISOs. Fix: give it execute (traverse-only) permission on the home folder:
+
+```bash
+
+sudo setfacl -m u:libvirt-qemu:x "$HOME"
+getfacl "$HOME" | grep libvirt-qemu     # expect: user:libvirt-qemu:--x
+```
 
 ## 6. First VM: OPNsense firewall (FW-01)
 
@@ -236,6 +258,7 @@ When the install finishes and the VM reboots, eject the ISO so it boots from the
 virsh domblklist FW-01                          # find the CD-ROM's target (hda or sda)
 virsh change-media FW-01 hda --eject --config   # use the target from the line above
 ```
+
 
 Once rebooted and logged in, configure the interfaces with option 1:
 
@@ -346,37 +369,69 @@ sudo apt update && sudo apt full-upgrade -y
 sudo apt install -y dnstwist yara jq python3-pip arp-scan   # extras used in the Domain 1 labs
 ```
 
-Then check the firewall from Kali: `ping 10.10.10.1` and open https://10.10.10.1 in Firefox to run the OPNsense setup wizard.
+With Kali setup, now i can access OPNsense and login with out credentials and perform the setup wizard.
+Set hostname `fw-01`, domain `lab.local` and DNS server to `1.1.1.1` and leave DNS override unchecked. Left everything else the same and finished.
 
-When the core VMs are built, Kali moves to `lab-atk` (10.10.99.10 in the diagram) and WIN11-01 becomes the admin browser. With Kali shut down, change its NIC in virt-manager (NIC > Network source > `lab-atk`).
+Now onto Interfaces and firewall rules
+- Set interface OPT1 -> `ATK`
+- Set interface OPT2 -> `OT`
+
+Under firewall rules I setup these changes and description. These may need to be revisited and reworked if they're not performing as expected. 
+<img width="2290" height="715" alt="image" src="https://github.com/user-attachments/assets/982ca64d-fef9-4c68-84ba-c24840d26b59" />
 
 
-## Troubleshooting
-
-Issues I hit along the way and how I fixed them.
-
-### `virt-install` used the per-user session instead of the system one
-
-Symptom: `virt-install` couldn't find the lab networks. It was connecting to `qemu:///session`, not `qemu:///system`. Fix: set `LIBVIRT_DEFAULT_URI` (now part of [step 2](#2-install-the-virtualization-stack)), then check:
-
+Next are some changes to Wazuh
+- SSH in from the kali terminal 
 ```bash
-virsh uri                 # must print qemu:///system
-virsh net-list --all      # should list default, lab-lan, lab-atk, lab-ot as active
+ssh wazuh-user@10.10.10.10```
 ```
 
-### Permission denied on ISOs in my home folder
-
-The QEMU process runs as the `libvirt-qemu` user, which couldn't get into my home folder to read the ISOs. Fix: give it execute (traverse-only) permission on the home folder:
-
+First we'll update the admin dashboard password
 ```bash
-sudo setfacl -m u:libvirt-qemu:x "$HOME"
-getfacl "$HOME" | grep libvirt-qemu     # expect: user:libvirt-qemu:--x
+sudo /usr/share/wazuh-indexer/plugins/opensearch-security/tools/wazuh-passwords-tool.sh -u admin -p 'NewPasswordHere'
 ```
 
-### OPNsense WAN got no DHCP address
-
-Symptom: WAN on the `default` NAT network stayed empty, and `virsh net-dhcp-leases default` showed nothing. Cause: CachyOS's `ufw` blocks DHCP/DNS and forwarding on `virbr0`. Fix: the `ufw` rules in [step 6](#6-first-vm-opnsense-firewall-fw-01). To confirm it's the firewall, watch for DHCP requests with no replies:
-
+Next step is to make sure Wazuh accepts syslog from the firewall
 ```bash
-sudo tcpdump -ni virbr0 port 67 or port 68
+sudo dnf install -y nano
+sudo nano /var/ossec/etc/ossec.conf
 ```
+When the config opens we'll add this line near the top
+```bash
+<remote>
+  <connection>syslog</connection>
+  <port>514</port>
+  <protocol>udp</protocol>
+  <allowed-ips>10.10.10.1</allowed-ips>
+</remote>
+```
+
+Followed by a quick restart on the manager
+```bash
+sudo systemctl restart wazuh-manager && sudo systemctl is-active wazuh-manager
+```
+
+Now back into OPNsense to point it to Wazuh. 
+system -> settings -> logging -> remote: Set transport on UDP(4), all applications, all levels. Hostname `10.10.10.10` and port `514`
+
+Staring a TCP dump in the logs to confirm logs are showing by navigating to any site in firefox. 
+<img width="1313" height="393" alt="image" src="https://github.com/user-attachments/assets/735dd43a-1393-4de6-88e3-c2def4b1ed6a" />
+
+Finally a snapshot on the host desktop
+```bash
+virsh snapshot-create-as FW-01 configured "Wizard, rules, remote syslog"
+virsh snapshot-create-as SIEM-01 configured "Admin pw changed, syslog intake"
+```
+
+### 8. Sensor-01 network sensor (Ubuntu)
+
+already downloaded the ISO earlier, so jumping straight into creating the VM through the terminal
+```bash
+virt-install --name SENSOR-01 --memory 4096 --vcpus 2 --osinfo detect=on,require=off --cdrom ~/lab/iso/ubuntu-26.04*-live-server-amd64.iso --disk size=40 --network network=lab-lan,model=virtio --network network=lab-lan,model=virtio --graphics spice
+```
+
+Went through the inital install process
+Two NIC's listed
+* `enp1s0` set subnet to `10.10.10.0/24` & IP to `10.10.10.20` with gateway & name server to `10.10.10.1`
+* `enp1s0` disabled IPv6 & IPv6 as this is our sniffing NIC. 
+
