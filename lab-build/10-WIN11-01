@@ -1,0 +1,14 @@
+Windows 11 Enterprise PC on the LAN. After setup planning to add Sysmon & Wazuh agent.
+This is a important device in our setup since Window's devices are the most targeted through phishing, malicious PowerShell, or forms of credential theft. 
+
+Setting up the VM
+
+```bash
+virt-install --name WIN11-01 --memory 8192 --vcpus 4 --osinfo win11 --cdrom ~/lab/iso/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso  --disk size=64,bus=sata --network network=lab-lan,model=e1000e --graphics spice
+```
+
+```bash
+test
+```
+
+
