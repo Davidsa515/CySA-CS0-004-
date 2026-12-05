@@ -9,7 +9,7 @@ Now onto Interfaces and firewall rules
 - Set interface OPT1 -> `ATK`
 - Set interface OPT2 -> `OT`
 
-Under firewall rules I setup these changes and description. These may need to be revisited and reworked if they're not performing as expected. 
+Under firewall rules I set up these rules and descriptions. These may need to be revisited and reworked if they're not performing as expected.
 <img width="2290" height="715" alt="OPNsense firewall rules for LAN and ATK" src="https://github.com/user-attachments/assets/982ca64d-fef9-4c68-84ba-c24840d26b59" />
 
 
@@ -25,24 +25,27 @@ First we'll update the admin dashboard password
 sudo /usr/share/wazuh-indexer/plugins/opensearch-security/tools/wazuh-passwords-tool.sh -u admin -p 'NewPasswordHere'
 ```
 
-Next step is to make sure Wazuh accepts syslog from the firewall
+Next step is to make sure Wazuh accepts syslog from the firewall. I append the `<remote>` block as its own `<ossec_config>` section at the end of `ossec.conf`. Wazuh merges multiple `<ossec_config>` sections, so appending avoids hand-editing the middle of the file.
 ```bash
-sudo dnf install -y nano
-sudo nano /var/ossec/etc/ossec.conf
+sudo tee -a /var/ossec/etc/ossec.conf > /dev/null <<'EOF'
+<ossec_config>
+  <remote>
+    <connection>syslog</connection>
+    <port>514</port>
+    <protocol>udp</protocol>
+    <allowed-ips>10.10.10.1</allowed-ips>
+  </remote>
+</ossec_config>
+EOF
 ```
-When the config opens, I add this block inside `<ossec_config>`, next to the existing `<remote>` section:
-```xml
-<remote>
-  <connection>syslog</connection>
-  <port>514</port>
-  <protocol>udp</protocol>
-  <allowed-ips>10.10.10.1</allowed-ips>
-</remote>
-```
+
+> [!WARNING]
+> My first attempt pasted the `<remote>` block by hand in nano, and it landed **outside** `<ossec_config>`. The manager refused to start, and I only noticed days later when the dashboard said "API is down". See [Troubleshooting](troubleshooting.md#wazuh-api-is-down-the-manager-wouldnt-start).
 
 Followed by a quick restart on the manager
 ```bash
 sudo systemctl restart wazuh-manager && sudo systemctl is-active wazuh-manager
+sudo ss -tulpn | grep -E ":514|:1514|:55000"   # syslog in, agents in, API for the dashboard
 ```
 
 Now back into OPNsense to point it to Wazuh. 
@@ -58,4 +61,4 @@ virsh snapshot-create-as SIEM-01 configured "Admin pw changed, syslog intake"
 ```
 
 ---
-← [Kali, KALI-01 (step 8)](06-kali.md) · [Build log index](README.md) · [SENSOR-01 network sensor (steps 11–12)](08-network-sensor.md) →
+← [Kali, KALI-01 (step 8)](06-kali.md) · [Build log index](README.md) · [SENSOR-01 network sensor (steps 11–13)](08-network-sensor.md) →
